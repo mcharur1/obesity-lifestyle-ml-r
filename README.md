@@ -1,4 +1,8 @@
 # Which Lifestyle Habits Predict Obesity? Six Models Compared in R
+![R](https://img.shields.io/badge/R-276DC3?style=flat-square&logo=r&logoColor=white) 
+![caret](https://img.shields.io/badge/caret-276DC3?style=flat-square) 
+![Poisson](https://img.shields.io/badge/Poisson-Regression-E34F26?style=flat-square) 
+![SVM](https://img.shields.io/badge/SVM-3_kernels-8E44AD?style=flat-square) 
 
 Group project for *Applied Machine Learning and Predictive Modelling I* (FS26, MSc Applied Data Science & AI).
 We analyse 2,111 survey records on eating habits, physical activity and lifestyle, and compare six modelling approaches, each answering a different question.
