@@ -1,0 +1,1465 @@
+---
+title: "Modeling Lifestyle Predictors of Obesity"
+author: "Margarita Arias, Seda Dülger, Michael Ryan"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+    toc: true
+    toc_float: true
+    toc_depth: 4
+    theme: sandstone
+---
+
+<style>
+body {
+  text-align: justify;
+}
+</style>
+
+```{r setup, include=FALSE}
+library(readr)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(e1071)
+library(caret)
+library(kernlab)
+library(plotly)
+```
+
+```{r, include=FALSE}
+data <- read_csv("../data/Obesity.csv") %>%
+  mutate(across(c(FCVC, NCP, CH2O, FAF, TUE), \(x) round(x, 0))) %>%
+  rename(
+    family_history_overweight = family_history_with_overweight,
+    frequent_high_calorie_food = FAVC,
+    vegetable_consumption = FCVC,
+    main_meals_per_day = NCP,
+    eating_between_meals = CAEC,
+    smoking = SMOKE,
+    daily_water_intake = CH2O,
+    calorie_monitoring = SCC,
+    physical_activity_freq = FAF,
+    technology_use_time = TUE,
+    alcohol_consumption = CALC,
+    transportation_mode = MTRANS,
+    obesity_level = NObeyesdad
+  )
+head(data)
+```
+
+
+## 1.Introduction ##
+This project analyzes lifestyle factors related to calorie monitoring behavior. The dataset contains information about individuals' eating habits, physical activity, and lifestyle characteristics.
+
+
+```{r, include=FALSE}
+dim(data)
+nrow(data)
+ncol(data)
+names(data)
+str(data)
+head(data)
+tail(data)
+summary(data)
+colSums(is.na(data))
+sum(is.na(data))
+numeric_vars <- data %>% select(where(is.numeric))
+categorical_vars <- data %>% select(where(~is.character(.) || is.factor(.)))
+lapply(categorical_vars, unique)
+
+```
+
+
+## 2. Project Hypotheses
+
+### RQ1: The Impact of Physical Activity on Calorie Monitoring
+Question: Does the frequency of physical activity significantly increase the likelihood that an individual will monitor their calorie consumption?
+
+Expected Finding: Yes. Individuals exercising should be a significant indicator of a lower weight class (obesity level). Those who exercise should be more likely to pursue a healthier lifestyle, including caloric monitoring and
+lower counts of indulging in high-caloric food types.
+
+### RQ2: Age and Dietary Habits
+Question: Does an increase in age lead to a reduction in the number of main meals consumed daily?
+
+Expected Finding: Yes. We expect those who are older to indulge in fewer meals, due to a lower amount
+of physical activity or general activity within their daily lives.
+
+### RQ3: Socio-Economic Indicators and Body Weight
+Question: Is there a significant difference in weight between individuals who use private automobiles versus those who rely on public transportation?
+
+Expected Finding: Yes. We expect those who can afford forms of individual transportation such as automobiles
+to have a higher socio-economic standing and therefore have higher access to higher quality food groups.
+
+
+
+## 3 Data inspection ##
+Before fitting the binomial model, the dataset was inspected in terms of its overall structure, variable names, data types, and first and last observations. 
+
+**Dataset size**:
+The dataset contains 2,111 observations and 17 variables. This indicates that the dataset is sufficiently large for statistical analysis and modeling. A dataset of this size allows us to explore relationships between variables with reasonable reliability.
+
+**Variable names**:
+The dataset includes variables describing demographic characteristics, physical measurements, and lifestyle habits. Examples include Gender, Age, Height, Weight, and behavioral variables.
+
+**Data structure and variable types**:
+The structure of the dataset shows that it contains both numeric and categorical variables. Numeric variables include Age, Height, Weight, vegetable_consumption, main_meals_per_day, daily_water_intake, physical_activity_freq, and technology_use_time, while variables such as Gender, frequent_high_calorie_food, eating_between_meals, smoking, calorie_monitoring, alcohol_consumption, transportation_mode, and obesity_level are categorical. This distinction is important because categorical variables will need to be treated as factors in statistical models.
+
+**Summary statistics**:
+The summary statistics provide an overview of the distribution of numeric variables. For example, Age ranges from 14 to 61 years with an average of about 24 years. Height ranges from approximately 1.45 m to 1.98 m, while Weight varies between 39 kg and 173 kg, indicating substantial variation among individuals.
+
+**Missing values**:
+No missing values are present in the dataset. This suggests that the dataset is complete and no additional data cleaning is required before analysis.
+
+**Categories of categorical variables**:
+The categorical variables contain several meaningful categories. For example, Gender includes Male and Female, while frequent_high_calorie_food and smoking include Yes and No responses. Other variables such as eating_between_meals and alcohol_consumption include multiple frequency levels such as Sometimes, Frequently, and Always. These categories will be useful when analyzing lifestyle patterns and their relationship with obesity.
+
+The explanatory variables used in the model are:
+
+| Variable Name | Description | Type | Unit / Scale | Category Levels |
+|:---|:---|:---|:---|:---|
+| `Gender` | Gender | Categorical | Female, Male ||
+| `Age` | Age | Continuous | Years ||
+| `Height` | Height | Continuous | Meters ||
+| `Weight` | Weight | Continuous | Kilograms ||
+| `family_history_overweight` | Family history of overweight | Categorical/Binary | Yes, No ||
+| `frequent_high_calorie_food` | Frequent consumption of high-calorie food | Categorical/Binary | Yes, No ||
+| `vegetable_consumption` | Frequency of vegetable consumption | Categorical | 1, 2, 3 | Never, Sometimes, Always |
+| `main_meals_per_day` | Number of main meals | Integer | 1, 2, 3, 4 ||
+| `eating_between_meals` | Consumption of food between meals | Categorical | No, Sometimes, Frequently, Always ||
+| `smoking` | Smoking | Categorical/Binary | Yes, No ||
+| `daily_water_intake` | Daily water consumption | Categorical | 1, 2, 3 |Less than a litter, 1-2 litters, 2+ litters|
+| `calorie_monitoring` | Calorie consumption monitoring | Categorical | Yes, No ||
+| `physical_activity_freq` | Physical activity frequency | Categorical | 0, 1, 2, 3 | No, 1-2 days, 3-4 days, 4+ days|
+| `technology_use_time` | Time spent using technological devices | Categorical | 0, 1, 2 | 0-2 hours, 3-5 hours, 5+ hours |
+| `alcohol_consumption `| Alcohol consumption | Categorical | No, Sometimes, Frequently, Always ||
+| `transportation_mode` | Mode of transportation | Categorical | Automobile, Motorbike, Bike, Public_Transportation, Walking ||
+| `obesity_level` | Obesity level | Categorical | Insufficient_Weight, Normal_Weight, Overweight_Level_I, Overweight_Level_II, Obesity_Type_I, Obesity_Type_II, Obesity_Type_III ||
+
+
+### 3.1 Boxplots for Continious Variables
+
+The boxplots illustrate the distribution of the continuous variables (`Age`, `Height`, and `Weight`) and provide a visual summary of their central tendency, spread, and potential outliers. Overall, most variables show relatively concentrated distributions around their median values. Age is primarily clustered in the early twenties, suggesting that the majority of participants belong to a relatively young population. However, several observations appear above the upper whisker, indicating the presence of older individuals that can be considered potential outliers. 
+
+Height appears to be fairly symmetrically distributed around approximately 1.7 meters, indicating limited variability and only a few extreme observations. In contrast, Weight demonstrates a wider distribution with several higher values located beyond the upper whisker, suggesting the presence of potential outliers and greater variability among individuals. These patterns indicate that while most continuous variables follow relatively stable distributions, Weight in particular exhibits larger dispersion, which may reflect differences in body composition within the dataset.
+
+```{r Continuous_Boxplots, echo=FALSE, warning=FALSE, message=FALSE, fig.width=8, fig.height=4.8, fig.align="center", out.width="75%"}
+
+cont_data <- data %>%
+  select(Age, Height, Weight) %>%
+  pivot_longer(cols = everything(),
+               names_to = "Variable",
+               values_to = "Value")
+
+ggplot(cont_data, aes(y = Value)) +
+  geom_boxplot(fill = "skyblue", color = "darkblue") +
+  facet_wrap(~Variable, scales = "free", ncol = 2) +
+  labs(title = "Boxplots of Continuous Variables",
+       y = "Value") +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    strip.text = element_text(face = "bold")
+  )
+```
+
+
+### 3.2 Bar Plots for Categorical Variables
+
+Bar plots were used to examine the distribution of categorical variables in the dataset, including `Gender`, `family_history_overweight`, `frequent_high_calorie_food`, `eating_between_meals`, `smoking`, `calorie_monitoring`, `alcohol_consumption`, `daily_water_intake`, `vegetable_consumption` (frequency of vegetable consumption), `physical_activity_freq` (frequency of physical activity), and `technology_use_time` (time spent using technological devices), and `transportation_mode`. These visualizations display the frequency of observations within each category and help identify dominant lifestyle and demographic patterns in the data. The results indicate that a large proportion of individuals report a family history of overweight and frequent consumption of high-calorie foods. In contrast, behaviors such as smoking and monitoring calorie consumption appear relatively uncommon among participants. The variable `Gender` shows a relatively balanced distribution between males and females, while `transportation_mode` indicates that public transportation is the most frequently reported transportation mode. `daily_water_intake` (daily water consumption) shows a moderate spread with a median around level 2, suggesting that most participants report a medium level of daily water intake. `physical_activity_freq` has more observations for levels 0 and 1, indicating a
+group that exercises less frequently. `technology_use_time` shows that most participants engage
+with devices less than 5 hours per day. 
+
+The bar plot of the **outcome** variable, `obesity_level`, illustrates the distribution of individuals across different obesity categories. The observations are spread across several classes, including normal weight, overweight, and multiple obesity levels, indicating that the dataset contains a diverse range of body weight conditions. This balanced representation of outcome categories is useful for further statistical modeling, as it allows meaningful comparisons between different obesity groups.
+
+
+```{r Barplots_Categorical, echo=FALSE, warning=FALSE, message=FALSE, fig.width=9, fig.height=7, fig.align="center", out.width="75%"}
+cat_data <- data %>%
+  select(Gender,
+         vegetable_consumption,
+         daily_water_intake,
+         family_history_overweight,
+         frequent_high_calorie_food,
+         eating_between_meals,
+         smoking,
+         alcohol_consumption,
+         transportation_mode,
+         calorie_monitoring,
+         physical_activity_freq,
+         technology_use_time,
+         obesity_level) %>%# <- sadece bunu ekledik
+  mutate(across(everything(), as.character)) %>%
+  pivot_longer(cols = everything(),
+               names_to = "Variable",
+               values_to = "Category")
+
+ggplot(cat_data, aes(x = Category)) +
+  geom_bar(fill = "salmon", color = "darkred") +
+  facet_wrap(~Variable, scales = "free", ncol = 3) +
+  labs(title = "Barplots of Categorical Variables",
+       x = "Category",
+       y = "Count") +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 35, hjust = 1)
+  )
+```
+
+
+### 3.3 Bar Plots for Ordinal Variables
+
+Bar plots were used to visualize the distribution of the ordinal variable `main_meals_per_day` (number of main meals per day). Although this variable is recorded as an integer value, it represents an ordered category rather than a continuous measurement.
+
+The bar plot shows a high concentration around 3 meals per day, which is to be expected as the breakfast-
+lunch-dinner meal cycle is the predominant cycle many follow in the US. 
+
+```{r Barplots_Ordinal, echo=FALSE, warning=FALSE, message=FALSE, fig.width=6, fig.height=3, fig.align="center", out.width="75%"}
+ord_data <- data %>%
+  select( main_meals_per_day) %>%
+  pivot_longer(cols = everything(),
+               names_to = "Variable",
+               values_to = "Category")
+
+ord_data$Variable <- recode(ord_data$Variable,
+  main_meals_per_day  = "Number of main meals per day", # THIS IS COUNT
+)
+
+ggplot(ord_data, aes(x = Category)) +
+  geom_bar(fill = "#D8B4F8", color = "purple", width = 0.5) +
+  facet_wrap(~Variable, scales = "free", ncol = 2) +
+  labs(title = "Barplots of Ordinal Variables",
+       x = "Level",
+       y = "Count") +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 0)
+  )
+
+```
+
+
+## 4 Linear Model
+### 4.1 Categorical Predictor Analysis
+In this section we explore how linear models can be structured to interpret relationships between weight and additional lifestyle factors including:
+`gender`, `mode of transportation`, `smoking`, `daily water intake`, `age`, and the `frequency of physical activity`. These variables were selected with an assumption that each would play a relevant role in their relation to weight values. 
+<br>
+Following a null hypothesis that weight is unaffected by these variables, we can 
+interpret outputs of the related p-values and coefficients below.
+<br> 
+Because we have a mix of four categorical variables and one continuous variable, we'll utilize the *drop1()* function to test each factor and determine whether or not it has any influence on weight.
+
+```{r LM_Gender, echo=FALSE}
+lm.obesity.1 <- lm(log(Weight) ~ Gender, data = data)
+summary(lm.obesity.1)
+```
+For **gender**, there is strong evidence that the difference in weight exists, with an estimated coefficient of **.132** attributed to men. After a back transformation we understand men are predicted to weigh approximately **14.1%** more than women under the given model. 
+<br>
+
+After the initial model for weight and gender is created, we begin adding
+in additional explanatory variables and use the *drop1()* function to analyze p-values.
+
+```{r LM_TM, echo=FALSE}
+lm.obesity.2 <- update(lm.obesity.1,
+. ~ . + transportation_mode)
+
+drop1(lm.obesity.2, test = "F")
+```
+
+Using the *update()* function, we add in transportation mode and the use *drop1()* function 
+to test the factors as a whole. Our five factors for transportation mode include **Automobile**, **Motorbike**, **Bike** (Bicycle), **Public_Transportation**, and **Walking**. The results indicate that both variables (`Gender`, `transportation mode`) have an effect on weight.
+<br>
+```{r LM_Smoke, echo=FALSE}
+lm.obesity.3 <- update(lm.obesity.2,
+. ~ . + smoking)
+
+drop1(lm.obesity.3, test = "F")
+coef(lm.obesity.3)
+```
+The output tells us that the `smoking` predictor does not seem to play an important role, while 
+gender and transportation mode remain significant. The coefficient of **.037** indicates a positive effect on weight, yet lacks significance as a predictor and should likely be removed from the model.  We'll use an **ANOVA** test to ensure smoking as a predictor is less effective.
+<br> 
+
+```{r Smoking_ANOVA, echo=FALSE}
+# Create factor types for categorical variables
+anova(lm.obesity.2, lm.obesity.3)
+```
+As expected, the **ANOVA** test confirms smoking lacks evidence for infleunce on weight, and therefore can be dropped as a predictor. This is made apparent by the lack of significance for Model 2, with a p-value of **.4276**. We go back to our second model to update the function without including smoking going forward.
+<br>
+```{r LM_Water, echo=FALSE}
+# Create factor types for categorical variables
+data$daily_water_intake.fac <- factor(data$daily_water_intake)
+
+lm.obesity.4 <- update(lm.obesity.2,
+. ~ . + daily_water_intake.fac)
+
+drop1(lm.obesity.4, test = "F")
+```
+Our three levels for **daily water intake** include **less than a liter**, **1-2 liters**, and **2+ liters**. Adding daily water intake to the model still yields significant p-values for all three variables (Gender, transportation mode, and daily water intake). We'll continue with adding physical activity frequency, our final categorical variable.
+<br>
+
+```{r Physical Activity, echo=FALSE}
+data$physical_activity_freq.fac <- factor(data$physical_activity_freq)
+
+lm.obesity.5 <- update(lm.obesity.4,
+. ~ . + physical_activity_freq.fac)
+
+drop1(lm.obesity.5, test = "F")
+
+```
+Our four levels for **physical activity frequency** are **No** (no exercise at all), **1-2 days** , **3-4 days**, and **4+ days** (exercise days per week). Physical activity frequency is also shown to have some influence as a predictor. We'll add our final and only continuous variable, **Age**.
+
+### 4.2 Continuous Predictor Analysis
+
+```{r Age, echo=FALSE}
+lm.obesity.6 <- update(lm.obesity.5,
+. ~ . + Age)
+
+drop1(lm.obesity.6, test = "F")
+```
+The output for the **Age** addition continues to show significance for all predictors. Five out of six of our explanatory variables expected to influence weight appear to show some significance. To confirm that at least one of our variables is in fact playing a relevant role for weight values, we'll use another **ANOVA** test with our full model and a simple model that only contains an intercept.
+
+### 4.3 Linear Model Effectiveness & Output Interpretation 
+```{r Final ANOVA, echo=FALSE, warning=FALSE}
+lm.obesity.0 <- lm(log(Weight) ~ 1, data = data)
+coef(lm.obesity.0)
+
+anova(lm.obesity.0, lm.obesity.6)
+```
+Our final **ANOVA** test confirms our understanding that at least one of our predictors plays a relevant role in determining weight values. We'll continue with producing a summary output of our model to examine each level of our factors and interpret their outputs below.
+
+```{r LM_Final, echo=FALSE}
+summary(lm.obesity.6)
+```
+Our final model summary output can be interpreted as follows:
+<br>
+- **Intercept (3.6885)**: This is the baseline log-weight. A back transformation gives us the "starting weight" for a baseline individual (Female, Automobile user, at age 0, with baseline water and physical activity), which is around **40.0 kg**.
+<br>
+- **GenderMale**: GenderMale remains significant with a coefficient of **.1428** indicating that a male weighs, on average, **15.4%** heavier than a female, provided the additional predictors remain constant. This output is understandable as men are traditionally taller than women. 
+<br>
+- **Transportation_mode**: Our significant factor for transportation mode is **Public Transportation**, with a coefficient of **.1766**. This output indicates that, compared to automobile users, those who use public transportation show an average increased weight of **19.3%**. This is an interesting observation, and would indicate a difference in socio-economic status amongst group members. Those who can afford an automobile will likely have access to more expensive and nutritious food groups compared to public transportation users (data is from the US where public transportation is less expensive and more difficult than driving).
+<br>
+- **daily_water_intake**: Both factors 2 (1-2 liters per day, coefficient = **.0745**) and 3 (2+ liters, coefficient = **.1701**) remain significant, showing a increase in weight of **7.7%** and **18.5** for each level of water consumption, respectively. This computes as water does maintain mass and the more a person drinks, the heavier they would be, yet the differences from our control factor are much larger than expected. 
+- **physical_activity_freq**: Our significant factor for physical activity frequency is level 3 (4+ days a week of activity), with an estimated coefficient of **-.1248**. This result is interesting as it indicates a  decrease in weight **(-11.7%)** for people who exercise $+ days a week. This massive change in coefficients
+could lead to the conclusion that consistent exercise is the key to maintaining a lower weight.
+<br>
+- **Age**: Age maintains a positive and significant coefficient of **.0183**, showing a change of **1.83%** in weight with each year older a person becomes.
+<br>
+- **Multiple R-squared (0.1895)**: The linear model explains about **19%** of the variance in weight.
+
+
+## 5 Generalised Additive Model (GAM)
+
+### 5.1 Graphical Analysis
+
+Before fitting a GAM, we first examine the relationship between `log(Weight)` and `Age`, the only continuous predictor available in this dataset (aside from `Height`, which is excluded as it directly determines BMI and therefore `obesity_level`). We use a smoother to detect any potential non-linearity.
+
+```{r GAM_graphical_analysis, echo=FALSE, warning=FALSE, message=FALSE, fig.width=5.5, fig.height=4, fig.align="center", out.width="60%"}
+library(mgcv)
+
+gg.age <- ggplot(data = data,
+                 mapping = aes(y = log(Weight), x = Age)) +
+  geom_point(alpha = 0.3, color = "steelblue") +
+  geom_smooth(color = "darkblue") +
+  labs(title = "Weight vs. Age",
+       x = "Age (years)", y = "Weight (kg)") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+gg.age
+```
+
+The smoother suggests that the relationship between **Age** and **Weight** is not linear. Weight appears to rise through early adulthood before peaking and declining among older individuals.
+
+### 5.2 Model Fitting
+
+We'll fit a GAM with `log(Weight)` as the response variable. Since `Age` is the only continuous predictor, it is wrapped in *s()* to create a smooth effect. The remaining predictors are categorical: `Gender`, `family_history_overweight`, `frequent_high_calorie_food`, and `physical_activity_freq`.
+
+```{r GAM_model, echo=TRUE, warning=FALSE, message=FALSE}
+library(mgcv)
+
+# Create factor types for categorical variables
+data$Gender                     <- factor(data$Gender)
+data$family_history_overweight  <- factor(data$family_history_overweight)
+data$frequent_high_calorie_food <- factor(data$frequent_high_calorie_food)
+data$physical_activity_freq     <- factor(data$physical_activity_freq)
+
+gam.obesity.1 <- gam(log(Weight) ~ Gender +
+                               family_history_overweight +
+                               frequent_high_calorie_food +
+                               physical_activity_freq +
+                               s(Age),
+                     data = data)
+
+summary(gam.obesity.1)
+```
+
+We interpret the summary output for our initial model below:
+<br>
+- Baseline is a female with no family history of being overweight, no frequent high-caloric food, and litte to no physical activity at an average age. This person would likely be **50.68 kg** (following a back-transformation).
+<br>
+- **GenderMale**: Males weigh, on average, **8.2%** more than females. This output is highly significant.
+<br>
+- **family_history_overweight**: Having a family history of being overweight is associated with a massive **41.3%** increase in weight compared to those without a family history. This outcome is also highly significant (exp(0.3454) - 1 = 0.413)
+<br>
+- **frequent_high_calorie_food**: Eating frequent high-calorie food is associated with a **15.9%** increase in weight. Also highly significant (exp(0.1476) - 1 = 0.159)
+<br>
+- **physical_activity_freq** : Level 1 adds 6.7% kg to weight compared to the baseline level, which slowly decreases with each level. This could be due to muscle building or lack of continuous exercise, as we see a decrease in weight for each step in the activity categorization.
+<br>
+<br>
+- **Age**: Age is a highly significant predictor of Weight. EDF (Effective Degrees of Freedom) for s(Age) is 8.384: This measure indicates a highly non-linear relationship between weight and age. This output confirms our suspicions that a GAM would sufficiently support the relationship between Age and Weight over a linear model.
+<br>
+<br>
+R-squared and Deviance Explained both sit around 43%, indicating an efficient model and a lack of evidence to support overfitting. 
+
+### 5.3 GAM vs. Linear Model Comparison
+
+Next, we'll test the smooth term with an F-test by comparing the GAM against a basic linear model containing the same predictors.
+
+```{r GAM_linearity_test, echo=TRUE, warning=FALSE, message=FALSE}
+lm.obesity.age <- lm(log(Weight) ~ Gender +
+                               family_history_overweight +
+                               frequent_high_calorie_food +
+                               physical_activity_freq +
+                               Age,
+                     data = data)
+
+anova(lm.obesity.age, gam.obesity.1, test = "F")
+```
+
+The F-test compares the two models. Our significant p-value provides strong evidence that the smooth term for **Age** captures non-linear variation that a linear model would not register, confirming that a GAM is more appropriate here than a standard linear model. 
+
+### 5.4 Visualising the Smooth Effect of Age
+
+Next, we can plot the estimated smooth term to better understand the shape and uncertainty of the relationship between **Age** and **Weight**.
+
+```{r GAM_plot_age, echo=TRUE, warning=FALSE, message=FALSE, fig.width=5.5, fig.height=4.5, fig.align="center", out.width="60%"}
+plot(gam.obesity.1, residuals = TRUE, cex = 1.5,
+     main = "Smooth effect of Age on Weight",
+     xlab = "Age (years)",
+     ylab = "s(Age)")
+```
+
+The plot confirms that the effect of **Age** on **Weight** is non-linear. Weight increases through early adulthood, but the rate of increase gradually tapers off at higher ages. The dashed lines represent the 95% confidence band for the smooth function, in accordance with our initial plot in section 5.1.
+
+### 5.5 Model Diagnostics and Correction
+The *gam.check()* function produces four diagnostic plots analogous to those used for linear models: a QQ-plot of residuals, residuals versus fitted values, a histogram of residuals, and response versus fitted values.
+
+```{r GAM_diagnostics, echo=TRUE, warning=FALSE, message=FALSE, fig.width=7, fig.height=6, fig.align="center", out.width="70%"}
+gam.check(gam.obesity.1)
+```
+
+Following the GAM check, we see our k value and EDF are too closely knit and could be cramping the model output. We'll update the model's "K" and re-reun the GAM check.
+
+```{r}
+gam.obesity.2 <- gam(log(Weight) ~ Gender + 
+                       family_history_overweight + 
+                       frequent_high_calorie_food + 
+                       physical_activity_freq + 
+                       s(Age, k = 30),
+                     data = data)
+```
+
+
+```{r}
+gam.check(gam.obesity.2)
+```
+With an increased "K" of 30, we have now allowed the model to settle at an EDF ~ 20. This indicates our smoothing has enough room to allow for the model to settle at a smoothing penalty around 20. These values exhibit quite a few "bends" within the model, confirming a complex, non-linear relationship between weight and age. 
+
+## 6 Binomial (Logistic) Regression ##
+### 6.1: Model ###
+
+To investigate the factors associated with calorie consumption monitoring (`calorie_monitoring`), a binomial logistic regression model was fitted. The response variable `calorie_monitoring` is binary, indicating whether individuals monitor their calorie consumption (Yes/No). Therefore, a binomial model with a logit link function is appropriate for analyzing the probability of this behavior.
+
+The model includes the explanatory variables `Gender`, `Age`, `physical_activity_freq` (physical activity frequency), `daily_water_intake` (daily water consumption), and `frequent_high_calorie_food` (frequent consumption of high-calorie foods). The objective is to examine whether these demographic and lifestyle-related factors influence the likelihood that an individual monitors their calorie intake and to identify which variables are significantly associated with this behavior.
+
+
+
+$$
+\begin{multline}
+\log\left(\frac{P(calorie\_monitoring = Yes)}
+{1 - P(calorie\_monitoring = Yes)}\right)
+= \beta_0 + \beta_1 Gender + \beta_2 Age
++ \beta_3 physical\_activity\_freq \\
++ \beta_4 daily\_water\_intake
++ \beta_5 frequent\_high\_calorie\_food
+\end{multline}
+$$
+
+
+```{r variable_types_check, echo=FALSE, results='hide'}
+# Variables used in the model
+vars <- c("Gender",
+          "Age",
+          "physical_activity_freq",
+          "daily_water_intake",
+          "frequent_high_calorie_food",
+          "calorie_monitoring")
+
+# Show variable types
+sapply(data[vars], class)
+```
+
+```{r prepare_variables, echo=FALSE, results='hide'}
+# Convert categorical variables used in the model to factors
+data$Gender <- factor(data$Gender)
+data$frequent_high_calorie_food <- factor(data$frequent_high_calorie_food)
+data$calorie_monitoring <- factor(data$calorie_monitoring)
+data$physical_activity_freq <- factor(data$physical_activity_freq)
+data$daily_water_intake <- factor(data$daily_water_intake)
+```
+
+
+```{r variable_types_check_after, echo=FALSE, results='hide'}
+# Variables used in the model
+vars <- c("Gender",
+          "Age",
+          "physical_activity_freq",
+          "daily_water_intake",
+          "frequent_high_calorie_food",
+          "calorie_monitoring")
+
+# Show variable types after transformation
+sapply(data[vars], class)
+```
+
+
+```{r Binomial_Model, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+
+# Fit the binomial logistic regression model
+data$SCC_bin <- ifelse(data$calorie_monitoring == "yes", 1, 0)
+
+bin_model <- glm(SCC_bin ~ Gender + Age + physical_activity_freq + daily_water_intake + frequent_high_calorie_food,
+                 data = data,
+                 family = binomial(link = "logit"))
+
+# Display model summary
+summary(bin_model)
+```
+
+### 6.2: Model Analysis ###
+
+The binomial logistic regression results show that several predictors are significantly associated with calorie consumption monitoring (`calorie_monitoring`). The coefficients **β₁ (GenderMale = −1.081)**, **β₂ (Age = −0.134)**, **β₃ (physical_activity_freq3 = 1.207)**, and **β₅ (frequent_high_calorie_foodyes = −1.539)** are statistically significant. 
+
+The negative coefficients for **β₁** and **β₂** indicate that males and older individuals are less likely to monitor their calorie consumption. In contrast, the positive coefficient **β₃** suggests that individuals who engage in physical activity four or more days per week have a higher probability of monitoring their calorie intake. The negative coefficient **β₅** indicates that individuals who frequently consume high-calorie foods are less likely to track their calorie consumption.
+
+In contrast, **β₄ (daily_water_intake)** is not statistically significant, suggesting that daily water consumption does not have a meaningful association with calorie monitoring behavior in this dataset. Similarly, lower levels of physical activity frequency (**physical_activity_freq1** and **physical_activity_freq2**) do not show statistically significant effects.
+
+The **intercept (β₀ = 1.299)** represents the baseline log-odds of monitoring calorie consumption when all predictors are at their reference levels. The residual deviance (**667.05**) is lower than the null deviance (**780.96**), indicating that the model provides a better fit compared to a model without predictors.
+
+
+```{r Odds_Ratio_CI, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+# Odds ratios and 95% confidence intervals
+exp(cbind(Odds_Ratio = coef(bin_model), confint(bin_model)))
+```
+
+<!-- 
+The odds ratios reveal several significant predictors of calorie monitoring behavior. GenderMale **(OR = 0.34)** indicates that males are 66% less likely to monitor calorie intake than females, while Age **(OR = 0.87)** suggests a 13% decrease in monitoring odds per additional year of age.
+Regarding physical activity frequency, only physical_activity_freq3 **(OR = 3.34)** reached statistical significance, with individuals exercising 4 or more days per week being 3.3 times more likely to monitor calories. Lower frequency categories (freq1 and freq2) showed no significant effect, as their confidence intervals included 1.
+frequent_high_calorie_foodyes **(OR = 0.21)** demonstrated the strongest association, indicating a 79% reduction in monitoring likelihood among frequent high-calorie food consumers. daily_water_intake2 and daily_water_intake3 were not statistically significant. The intercept **(OR = 3.67)** reflects the baseline odds when all predictors are at their reference levels.
+-->
+
+
+
+### 6.3: Model Prediction with Default Threshold ###
+
+To illustrate how the logistic regression model performs predictions, a random sample of 10 observations was selected from the dataset. The predicted probabilities of monitoring calorie consumption were calculated using the fitted logistic regression model. A default classification threshold of **0.5** was applied to convert predicted probabilities into predicted classes.
+
+Observations with predicted probabilities greater than **0.5** are classified as **1 (monitoring calorie consumption)**, while those with probabilities below **0.5** are classified as **0 (not monitoring calorie consumption)**.
+
+```{r Model_Prediction, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+
+set.seed(123)
+
+sample_data <- data %>% sample_n(10)
+
+sample_data$pred_prob <- predict(bin_model, newdata = sample_data, type = "response")
+sample_data$threshold <- 0.5
+sample_data$pred_class <- ifelse(sample_data$pred_prob > 0.5, 1, 0)
+
+sample_data %>%
+  select(
+    Actual = SCC_bin,
+    Predicted_Probability = pred_prob,
+    Threshold = threshold,
+    Predicted_Class = pred_class
+  )
+
+```
+
+
+Since the distribution of the response variable `calorie_monitoring` is highly imbalanced, with substantially more "no" observations than "yes", evaluating the model using simple classification accuracy may be misleading. In such cases, a model may appear accurate simply by predicting the majority class. Therefore, a **Receiver Operating Characteristic (ROC) curve** is used to better assess the model's ability to distinguish between the two classes across different classification thresholds.
+
+
+```{r ROC_Curve, echo=FALSE, warning=FALSE, results='hide', message=FALSE, fig.width=4, fig.height=3}
+
+library(pROC)
+
+# predicted probabilities
+data$pred_prob <- predict(bin_model, type = "response")
+
+# ROC curve
+roc_obj <- roc(data$SCC_bin, data$pred_prob)
+
+# plot
+plot(roc_obj, col="darkred", lwd=3, main="ROC Curve for Binomial Logistic Model", 
+     cex.main=0.8, cex.lab=0.7, cex.axis=0.7)
+# AUC value
+auc(roc_obj)
+
+```
+
+
+
+```{r Optimal_Threshold, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+
+# optimal threshold using Youden Index
+optimal_coords <- coords(roc_obj, 
+                         x = "best", 
+                         best.method = "youden", 
+                         ret = c("threshold"))
+
+optimal_coords
+
+```
+
+
+
+### 6.4: Model Prediction with Updated Threshold ###
+
+
+```{r Prediction_with_optimal_threshold, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+
+set.seed(123)
+
+sample_data <- data %>% sample_n(10)
+
+sample_data$pred_prob <- predict(bin_model, newdata = sample_data, type = "response")
+sample_data$threshold <- 0.062
+sample_data$pred_class <- ifelse(sample_data$pred_prob > 0.062, 1, 0)
+
+sample_data %>%
+  select(
+    Actual = SCC_bin,
+    Predicted_Probability = pred_prob,
+    Threshold = threshold,
+    Predicted_Class = pred_class
+  )
+
+```
+
+The ROC curve demonstrates the model's discriminative ability across classification thresholds, with an AUC of **0.8068**, reflecting good overall performance. Due to the pronounced class imbalance in calorie_monitoring, the standard 0.5 threshold was replaced by the Youden Index-derived optimal threshold of **0.062**, which better balances sensitivity and specificity for this dataset.
+
+### 6.5: Model Evaluation with Updated Threshold ###
+
+**Confusion Matrix Interpretation**
+
+The confusion matrix summarizes the classification performance of the model using the updated threshold. Of 2015 actual negative cases, 1638 were correctly classified **(true negatives)** and 377 falsely predicted as positive **(false positives)**. Of 96 positive cases, 69 were correctly identified **(true positives)** and 27 missed **(false negatives)**.
+
+```{r Model_Evaluation, echo=FALSE, warning=FALSE, message=FALSE}
+
+# Predicted probabilities
+data$pred_prob <- predict(bin_model, type = "response")
+
+# Updated threshold from ROC
+threshold <- 0.062
+
+# Predicted classes
+data$pred_class <- ifelse(data$pred_prob > threshold, 1, 0)
+
+# Confusion matrix
+cm <- table(Actual = data$SCC_bin, Predicted = data$pred_class)
+cm
+
+```
+
+**Evaluation Metrics Interpretation**
+
+```{r Metrics, echo=FALSE, warning=FALSE, message=FALSE}
+
+# Extract values
+TN <- cm["0", "0"]
+FP <- cm["0", "1"]
+FN <- cm["1", "0"]
+TP <- cm["1", "1"]
+
+# Evaluation metrics
+accuracy <- (TP + TN) / sum(cm)
+sensitivity <- TP / (TP + FN)
+specificity <- TN / (TN + FP)
+precision <- TP / (TP + FP)
+f1_score <- 2 * (precision * sensitivity) / (precision + sensitivity)
+
+# Print results
+metrics <- data.frame(
+  Metric = c("Accuracy", "Sensitivity", "Specificity", "Precision", "F1-score"),
+  Value = c(accuracy, sensitivity, specificity, precision, f1_score)
+)
+
+metrics
+```
+
+**Accuracy** (0.809) and **specificity** (0.813) are satisfactory, while **precision** (0.155) 
+and **F1-score** (0.255) remain low — a predictable consequence of class imbalance. Since 
+**accuracy alone** is insufficient in imbalanced datasets, resampling or threshold calibration 
+may better support minority class detection.
+
+
+## 7 Poisson Model ##
+### 7.1: Model ###
+
+In this section we use a Poisson Regression model to analyze the relationship between `main_meals_per_day` and lifestyle factors we expect to have an impact, more specifically: `Age`, `Gender`, `physical_activity_freq`, `transportation_mode` , and `smoking`.
+The model seeks to estimate the expected `main_meals_per_day` ($\lambda$) as a function of the explanatory variables using a log link function:
+$$\ln(\lambda) = \beta_0 + \beta_1 \text{Age} + \beta_2 \text{Gender} + \beta_3 \text{physical_activity_freq} + \beta_4 \text{transportation_mode} + \beta_5 \text{smoking}$$
+Using a GLM with a Poisson family is appropriate here to ensure that the predicted values for `main_meals_per_day` remain positive and discrete, reflecting the nature of meal counts.
+
+<div style="clear: both;"></div>
+```{r round_NCP_poisson_model, include = FALSE, echo = FALSE}
+glm.ncp <- glm(main_meals_per_day ~ Age + Gender + factor(physical_activity_freq) + transportation_mode + smoking,
+                     data = data,
+                     family = "poisson")
+summary(glm.ncp)
+```
+
+### 7.2: Model Analysis###
+Results show that there is only weak evidence of a few predictors playing role. The coefficient **β₄ (factor(physical_activity_freq)2 = 0.106)** plays a moderate role at a 1% significance level, while coefficients **β₁ (Age = -0.005)** and **β₈ (transportation_modePublic_Transportation = -0.076)** play a weak role if considering the 10% significance level. The significance of the intercept indicates strong evidence that the baseline is different from zero. 
+However, the Poisson model exhibited underdispersion with a residual deviance of 591.16 on 2100 degrees so we decided to fit a Quasipoisson model to account for this underdisperssion and provide more accurate standard errors.
+
+```{r ncp_quasipoisson_model, include=FALSE, echo=FALSE}
+glm.ncp.quasi <- glm(main_meals_per_day ~ Age + Gender + factor(physical_activity_freq) + transportation_mode + smoking,
+                     data = data,
+                     family = "quasipoisson")
+summary(glm.ncp.quasi)
+```
+The results for the Quasipoisson, which keeps the values of the coeffcients, now reveals strong evidence that **β₁ (Age = -0.005)**, **β₄ (factor(physical_activity_freq)2  = 0.106)**, and **β₈ (transportation_modePublic_Transportation = -0.076)** play a role in the model. Additionally, it provides weak evidence of **β₂ (GenderMale = 0.029)** also playing a role. The intercept continues to be highly significant.
+<br>
+Given `smoking` continues to be insignificant for both models, we drop this predictor and ran an ANOVA test using Chi-Squared which confirmed there is no evidence this variable plays a role.
+
+```{r ncp_reduced_poisson_model, include = FALSE, echo=FALSE}
+glm.ncp.reduced <- update(glm.ncp.quasi, .~. -smoking)
+anova(glm.ncp.reduced,glm.ncp.quasi, test = "Chisq") 
+```
+
+### 7.3: Model Interpretation###
+To interpret the coefficients of the quasipoisson model we take the exponential of the coefficients to reverse the link function *log()*. 
+
+**Significant Coefficients (exp)**
+```{r ncp_poisson_model_coefficients, include=FALSE, echo=FALSE}
+final_significant_coefficients <- coef(glm.ncp.reduced)[c("(Intercept)","Age","GenderMale",
+                        "factor(physical_activity_freq)2","transportation_modePublic_Transportation")]
+exp(final_significant_coefficients)
+```
+The baseline expected meal count is 3.02 meals per day for females at age zero who don't exercise and use automobiles. Age shows a small decreasing effect (β₁ = 0.99), with each additional year associated with 1% fewer meals. Males consume 3% more meals than females (β₂ = 1.03), consistent with higher caloric requirements due to body composition and hormonal differences. The most substantial effect is physical activity frequency where individuals that exercise 3-4 times per week eat 11% more meals than non-exercisers (β₄ = 1.11). Public transportation users eat 7% fewer meals than automobile users (β₈ = 0.93), likely due to less flexibility when scheduling meal preparation and eating time compared to more autonomous transportation like cars.
+
+
+## 8 Support Vector Machine
+```{r svm_packages, include=TRUE, echo=FALSE}
+library(e1071)
+library(caret)
+library(kernlab)
+library(ggplot2)
+```
+
+Support Vector Machine (SVM) is chosen as a classification model based on the nature of the target variable. `obesity_level` is a categorical variable with multiple classes, so the problem is formulated as a classification task.
+
+---
+
+### 8.1 Model
+
+#### a) Data Preparation
+
+The target variable `obesity_level` is converted to a factor because it represents a multi-class categorical outcome required for classification modeling.
+
+Ordinal variables are converted to numeric in order to preserve their natural ordering, allowing the model to capture meaningful relationships between levels.
+
+Nominal variables are converted to factors because they have no inherent order and need to be encoded into dummy variables for model training.
+
+`Height` is dropped from the model because with `Weight` they determine BMI which is directly used to calculate `obesity_level`. `Weight` as a standalone variable acts as a behavioral predictor without compromising the scientific value of the model.
+
+```{r svm_data_preparation, include=FALSE, echo=FALSE}
+# Target variable
+data$obesity_level <- as.factor(data$obesity_level)
+
+# Ordinal variables
+data$vegetable_consumption <- as.numeric(data$vegetable_consumption)
+data$daily_water_intake     <- as.numeric(data$daily_water_intake)
+data$physical_activity_freq <- as.numeric(data$physical_activity_freq)
+data$technology_use_time    <- as.numeric(data$technology_use_time)
+data$main_meals_per_day     <- as.numeric(data$main_meals_per_day)
+
+# Nominal variables
+data$Gender                     <- as.factor(data$Gender)
+data$family_history_overweight  <- as.factor(data$family_history_overweight)
+data$frequent_high_calorie_food <- as.factor(data$frequent_high_calorie_food)
+data$eating_between_meals       <- as.factor(data$eating_between_meals)
+data$smoking                    <- as.factor(data$smoking)
+data$calorie_monitoring         <- as.factor(data$calorie_monitoring)
+data$alcohol_consumption        <- as.factor(data$alcohol_consumption)
+data$transportation_mode        <- as.factor(data$transportation_mode)
+
+# Drop Height
+svm_data <- data %>% select(-Height)
+```
+
+The dataset is split 80/20 into training (1000+ observations) and testing (400+ observations) subsets using stratified sampling to preserve the target variable distribution.
+```{r svm_train_test_split, include=TRUE, echo=FALSE}
+set.seed(123)
+
+train_index <- createDataPartition(svm_data$obesity_level, p = 0.8, list = FALSE)
+train_data  <- svm_data[ train_index, ]
+test_data   <- svm_data[-train_index, ]
+```
+
+#### b) Kernel Comparison
+Three SVM kernels were evaluated: linear, radial, and polynomial. Each underwent hyperparameter tuning via 5-fold cross-validation to identify optimal configurations.
+
+```{r svm_all_kernels, include=FALSE, echo=FALSE}
+set.seed(123)
+
+# Linear SVM with tuning
+grid_linear <- expand.grid(C = c(0.01, 0.1, 1, 5, 10, 50))
+svm_linear_tuned <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmLinear",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = grid_linear
+)
+
+# Radial SVM with tuning
+grid_radial <- expand.grid(
+  C     = c(0.1, 1, 5, 10),
+  sigma = c(0.001, 0.01, 0.1)
+)
+svm_radial_tuned <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = grid_radial
+)
+
+# Polynomial SVM with tuning
+grid_poly <- expand.grid(
+  C      = c(0.1, 1, 5, 10),
+  degree = c(2, 3),
+  scale  = c(0.01, 0.1, 1)
+)
+svm_poly_tuned <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = grid_poly
+)
+```
+
+```{r svm_final_models, include=FALSE, echo=FALSE}
+# Train final models with optimal hyperparameters
+svm_linear_final <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmLinear",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = data.frame(C = 5)
+)
+
+svm_radial_final <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = expand.grid(C = 10, sigma = 0.01)
+)
+
+svm_poly_final <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = expand.grid(
+    C      = svm_poly_tuned$bestTune$C,
+    degree = svm_poly_tuned$bestTune$degree,
+    scale  = svm_poly_tuned$bestTune$scale
+  )
+)
+
+# Predictions
+pred_linear <- predict(svm_linear_final, newdata = test_data)
+pred_radial <- predict(svm_radial_final, newdata = test_data)
+pred_poly   <- predict(svm_poly_final, newdata = test_data)
+
+# Confusion matrices
+conf_matrix        <- confusionMatrix(pred_linear, test_data$obesity_level)
+conf_matrix_radial <- confusionMatrix(pred_radial, test_data$obesity_level)
+conf_matrix_poly   <- confusionMatrix(pred_poly, test_data$obesity_level)
+```
+```{r svm_class_comparison, include=TRUE, echo=FALSE}
+# Extract per-class correct predictions and totals from each confusion matrix
+extract_class_stats <- function(cm) {
+  tbl     <- cm$table
+  correct <- diag(tbl)
+  totals  <- colSums(tbl)
+  paste0(correct, "/", totals, " = ", round(correct / totals * 100, 1), "%")
+}
+
+# Overall row
+overall_row <- function(cm) {
+  correct <- sum(diag(cm$table))
+  total   <- sum(cm$table)
+  paste0(correct, "/", total, " = ", round(correct / total * 100, 1), "%")
+}
+
+class_comparison <- data.frame(
+  obesity_level  = c(levels(test_data$obesity_level), "Overall"),
+  Linear = c(extract_class_stats(conf_matrix), overall_row(conf_matrix)),
+  Radial = c(extract_class_stats(conf_matrix_radial), overall_row(conf_matrix_radial)),
+  Poly   = c(extract_class_stats(conf_matrix_poly), overall_row(conf_matrix_poly)),
+  check.names = FALSE
+)
+
+knitr::kable(class_comparison, align = c("l", "c", "c", "c"),
+             caption = "Accuracy Comparison Across SVM Kernels by Obesity Level")
+```
+
+The radial kernel (C = 10, sigma = 0.01) and polynomial kernel (C = `r svm_poly_tuned$bestTune$C`, degree = `r svm_poly_tuned$bestTune$degree`, scale = `r svm_poly_tuned$bestTune$scale`) achieved 82.9% test accuracy (348/420 correct), compared to 81.9% (344/420 correct) for the linear kernel (C = 5). This difference of only 4 observations (0.95%) does not justify the added complexity and computational cost of non-linear kernels. The linear model is faster to train, easier to interpret, and demonstrates that the obesity classification boundaries in this dataset are largely linear in nature. **We proceed with the linear SVM as our final model.**
+
+### 8.2 Model Analysis
+
+**Hyperparameter Tuning**
+
+To improve model performance, different values of the cost parameter (C) were tested using cross-validation. This allows the model to find the optimal balance between model complexity and generalization.
+```{r svm_linear_tuning_results, include=TRUE, echo=FALSE}
+svm_linear_tuned$results
+```
+
+The results show that model performance improves as the cost parameter (C) increases from 0.01 to 5, with accuracy rising from 0.67 to 0.832. The best performance is achieved at **C = 5**, where both accuracy (0.832) and Kappa (0.803) reach their highest values.
+
+Furthermore, when C increases further to 50, performance slightly increases, however, a high value for Cost can lead to over fitting for an accuracy improvement of only ~0.002. Therefore, **C = 5** is selected as the optimal value, providing the best balance between model complexity and generalization.
+```{r svm_linear_tuning_plot, include=TRUE, echo=FALSE}
+plot(svm_linear_tuned, main = "Linear SVM – CV Accuracy by Cost Parameter (C)")
+```
+The plot shows accuracy behavior, indicating that higher values do not improve performance significantly to justify potential over fitting.
+
+**Test Set Performance**
+The tuned linear SVM achieves 81.9% accuracy and a Kappa value of 0.793 on the test set. The confusion matrix reveals that the model classifies extreme obesity categories (Insufficient_Weight, Obesity_Type_I/II/III) with high accuracy, but performance drops in the middle tiers (Normal_Weight, Overweight_Level_I/II). This pattern could suggest that the model struggles making boundary distinctions when range is smaller.
+```{r svm_linear_final_results, include=TRUE, echo=FALSE}
+cm_df <- as.data.frame(conf_matrix$table)
+
+lvls <- levels(test_data$obesity_level)
+cm_df$Reference  <- factor(cm_df$Reference, levels = lvls)
+cm_df$Prediction <- factor(cm_df$Prediction, levels = rev(lvls))
+
+ggplot(cm_df, aes(x = Reference, y = Prediction)) +
+  geom_tile(fill = "white", color = "black") +
+  geom_text(aes(label = Freq), size = 5) +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    axis.title = element_text(face = "bold"),
+    plot.title = element_text(hjust = 0.5, face = "bold")) +
+  labs(title = "Confusion Matrix - SVM Linear", x = "Actual (Reference)",y = "Predicted")
+```
+
+### 8.3 Model Interpretation
+To visualize the linear SVM, two variables Age and Weight were selected due to their relevance and interpretability.
+
+```{r svm_linear_plot_final, include=TRUE, echo=FALSE}
+plot_data <- train_data[, c("Age", "Weight", "obesity_level")]
+
+svm_plot_model <- train(
+  obesity_level ~ .,
+  data      = plot_data,
+  method    = "svmLinear",
+  trControl = trainControl(method = "none"),
+  tuneGrid  = data.frame(C = 5)
+)
+
+x_range <- seq(min(plot_data$Age),    max(plot_data$Age),    length = 100)
+y_range <- seq(min(plot_data$Weight), max(plot_data$Weight), length = 100)
+grid    <- expand.grid(Age = x_range, Weight = y_range)
+grid$pred <- predict(svm_plot_model, newdata = grid)
+
+ggplot() +
+  geom_tile(data = grid, aes(x = Age, y = Weight, fill = pred), alpha = 0.3) +
+  geom_point(data = plot_data, aes(x = Age, y = Weight, color = obesity_level)) +
+  labs(title = "Linear SVM Decision Boundary", x = "Age", y = "Weight") +
+  theme_minimal()
+```
+The plot shows linear boundaries separating obesity classes. Extreme categories like Insufficient_Weight and Obesity_Type_III are well-separated, while intermediate categories (Normal_Weight, Overweight_Level_I, Overweight_Level_II) exhibit noticeable overlap. This confirms that the linear model captures the general class structure but struggles with the more nuanced boundaries in the middle weight range—a limitation driven by the data's inherent overlap rather than model inadequacy. The linear boundaries suggest that weight-based obesity classification follows a relatively straightforward relationship with age and weight, reinforcing our choice of the linear kernel over more complex alternatives.
+
+*Note: Code for Radial and Polynomial kernels are included in the R Markdown*
+```{r svm_radial_model, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM with Radial Kernel
+
+set.seed(123)
+
+svm_radial_model <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "cv", number = 5)
+)
+
+svm_radial_model
+```
+
+```{r svm_radial_tuning, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Radial Hyperparameter tuning. Test different values for cost (C) and sigma using cross validation.
+
+set.seed(123)
+
+grid_radial <- expand.grid(
+  C     = c(0.1, 1, 5, 10),
+  sigma = c(0.001, 0.01, 0.1)
+)
+
+svm_radial_tuned <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = grid_radial
+)
+
+plot(svm_radial_tuned, main = "Radial SVM – CV Accuracy by Hyperparameters")
+
+svm_radial_tuned$results
+
+#The optimal radial SVM model is obtained at C = 10 and sigma = 0.01, achieving an accuracy of 0.901. This confirms that hyperparameter tuning significantly improves model performance.
+```
+
+```{r svm_radial_final, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Radial Evaluation on test data
+set.seed(123)
+
+svm_radial_final <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = expand.grid(C = 10, sigma = 0.01)
+)
+
+pred_radial        <- predict(svm_radial_final, newdata = test_data)
+conf_matrix_radial <- confusionMatrix(pred_radial, test_data$obesity_level)
+conf_matrix_radial$overall
+conf_matrix_radial$table
+
+#The confusion matrix shows that the model correctly classifies most observations across all classes, although slightly more misclassifications are observed compared to the linear model, indicating good but relatively lower predictive performance.
+```
+
+```{r svm_radial_plot_final, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Radial Visualization
+
+plot_data <- train_data[, c("Age", "Weight", "obesity_level")]
+
+svm_radial_plot_model <- train(
+  obesity_level ~ .,
+  data      = plot_data,
+  method    = "svmRadial",
+  trControl = trainControl(method = "none"),
+  tuneGrid  = expand.grid(C = 10, sigma = 0.01)
+)
+
+x_range <- seq(min(plot_data$Age),    max(plot_data$Age),    length = 100)
+y_range <- seq(min(plot_data$Weight), max(plot_data$Weight), length = 100)
+grid    <- expand.grid(Age = x_range, Weight = y_range)
+grid$pred <- predict(svm_radial_plot_model, newdata = grid)
+
+ggplot() +
+  geom_tile(data = grid, aes(x = Age, y = Weight, fill = pred), alpha = 0.3) +
+  geom_point(data = plot_data, aes(x = Age, y = Weight, color = obesity_level)) +
+  labs(title = "Radial SVM Decision Boundary", x = "Age", y = "Weight") +
+  theme_minimal()
+
+#The plot shows curved, non-linear decision boundaries that adapt more closely to the data distribution. Compared to the linear model, the radial kernel produces more flexible regions, particularly in the mid-weight range where the overweight categories cluster. However, the boundary overlap in the Normal_Weight and Overweight regions persists, confirming that the challenge in this area stems from the data itself rather than the choice of kernel.
+```
+
+
+
+```{r svm_poly_model, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM with Polynomial Kernel
+
+set.seed(123)
+
+svm_poly_model <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "cv", number = 5)
+)
+
+svm_poly_model
+```
+
+```{r svm_poly_tuning, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Poly Hyperparameter Tuning 
+set.seed(123)
+
+grid_poly <- expand.grid(
+  C      = c(0.1, 1, 5, 10),
+  degree = c(2, 3),
+  scale  = c(0.01, 0.1, 1)
+)
+
+svm_poly_tuned <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = grid_poly
+)
+
+svm_poly_tuned$results
+
+plot(svm_poly_tuned, main = "Polynomial SVM – CV Accuracy by Hyperparameters")
+
+# The tuning results reveal the optimal combination of degree, cost and scale. A degree of 2 (quadratic) generally outperforms degree 3, suggesting that the class boundaries in this dataset do not require higher-order curvature — consistent with the strong performance already achieved by the linear kernel.
+```
+
+```{r svm_poly_final, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Poly Evaluation on test data
+set.seed(123)
+
+svm_poly_final <- train(
+  obesity_level ~ .,
+  data      = train_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "cv", number = 5),
+  tuneGrid  = expand.grid(
+    C      = svm_poly_tuned$bestTune$C,
+    degree = svm_poly_tuned$bestTune$degree,
+    scale  = svm_poly_tuned$bestTune$scale
+  )
+)
+
+pred_poly        <- predict(svm_poly_final, newdata = test_data)
+conf_matrix_poly <- confusionMatrix(pred_poly, test_data$obesity_level)
+conf_matrix_poly$overall
+conf_matrix_poly$table
+
+#The polynomial kernel achieves comparable but generally lower accuracy than the linear SVM on this dataset, with misclassifications concentrated in the same middle boundary region (Normal_Weight, Overweight_Level_I, Overweight_Level_II). This further supports the conclusion that the class structure in this obesity dataset is largely linear in nature — additional kernel complexity does not translate into improved predictive performance.
+```
+
+```{r svm_poly_plot_final, include=FALSE, echo=FALSE, eval=FALSE}
+### SVM Poly Visualization
+plot_data <- train_data[, c("Age", "Weight", "obesity_level")]
+
+svm_poly_plot_model <- train(
+  obesity_level ~ .,
+  data      = plot_data,
+  method    = "svmPoly",
+  trControl = trainControl(method = "none"),
+  tuneGrid  = expand.grid(
+    C      = svm_poly_tuned$bestTune$C,
+    degree = svm_poly_tuned$bestTune$degree,
+    scale  = svm_poly_tuned$bestTune$scale
+  )
+)
+
+x_range <- seq(min(plot_data$Age),    max(plot_data$Age),    length = 100)
+y_range <- seq(min(plot_data$Weight), max(plot_data$Weight), length = 100)
+grid    <- expand.grid(Age = x_range, Weight = y_range)
+grid$pred <- predict(svm_poly_plot_model, newdata = grid)
+
+ggplot() +
+  geom_tile(data = grid, aes(x = Age, y = Weight, fill = pred), alpha = 0.3) +
+  geom_point(data = plot_data, aes(x = Age, y = Weight, color = obesity_level)) +
+  labs(title = "Polynomial SVM Decision Boundary", x = "Age", y = "Weight") +
+  theme_minimal()
+
+# The polynomial kernel produces boundaries that are curved but more structured than the radial kernel — shaped by the degree of the polynomial rather than local distance. The decision regions follow a smoother, more gradual curvature compared to the radial model. Despite this additional flexibility over the linear kernel, the overlap in the mid-weight overweight categories remains, and the overall boundary structure is strikingly similar to the linear model — visually reinforcing why the polynomial kernel offered no meaningful accuracy gain.
+```
+
+
+## 9 Artificial Neural Network (ANN)
+
+#### 9.1 Model Setup
+
+The ANN model was trained using 16 explanatory variables, including both numeric and categorical features, to predict obesity_level across 7 categories. The model was implemented using the nnet package in R with a single hidden layer of 10 neurons and a maximum of 1000 training iterations.
+
+<!--
+**Numeric variables** (kept as continuous, will be normalized to [0,1]):
+
+- **Age** — continuous, years
+- **Height** — continuous, meters  
+- **Weight** — continuous, kilograms
+- **vegetable_consumption** — integer (1, 2, 3), ordinal scale preserved
+- **main_meals_per_day** — integer (1, 2, 3, 4), ordinal scale preserved
+- **daily_water_intake** — integer (1, 2, 3), ordinal scale preserved
+- **physical_activity_freq** — integer (0, 1, 2, 3), ordinal scale preserved
+- **technology_use_time** — integer (0, 1, 2), ordinal scale preserved
+
+**Categorical variables** (converted to factors, dummy-coded internally by nnet):
+
+- **Gender** — Female, Male
+- **family_history_overweight** — yes, no
+- **frequent_high_calorie_food** — yes, no
+- **eating_between_meals** — No, Sometimes, Frequently, Always
+- **smoking** — yes, no
+- **calorie_monitoring** — yes, no
+- **alcohol_consumption** — no, Sometimes, Frequently, Always
+- **transportation_mode** — Automobile, Motorbike, Bike, Public_Transportation, Walking
+
+**Target variable:**
+
+- **obesity_level** — 7 categories: Insufficient_Weight, Normal_Weight, 
+Overweight_Level_I, Overweight_Level_II, Obesity_Type_I, Obesity_Type_II, Obesity_Type_III
+-->
+
+
+<!-- 
+Hiperparametre notes:
+- `size` — increasing this allows the model to learn more complex patterns, but raises the risk of overfitting. Typically tuned between 5 and 20.
+- `maxit` — should be large enough for the model to converge. 500 is sufficient in most cases.
+- `decay` — setting this to 0 disables regularization. Values between 0.001 and 0.1 are commonly tested.
+-->
+
+
+```{r ann_prepare, include=FALSE,echo=FALSE, warning=FALSE, results='hide', message=FALSE}
+library(nnet)
+library(caret)
+
+# Categorical variables to factor
+ann_data <- data %>%
+  mutate(
+    Gender                     = as.factor(Gender),
+    family_history_overweight  = as.factor(family_history_overweight),
+    frequent_high_calorie_food = as.factor(frequent_high_calorie_food),
+    eating_between_meals       = as.factor(eating_between_meals),
+    smoking                    = as.factor(smoking),
+    calorie_monitoring         = as.factor(calorie_monitoring),
+    alcohol_consumption        = as.factor(alcohol_consumption),
+    transportation_mode        = as.factor(transportation_mode),
+    obesity_level              = as.factor(obesity_level)
+  )
+
+# Train/test split 80/20
+set.seed(123)
+train_index <- createDataPartition(ann_data$obesity_level, p = 0.8, list = FALSE)
+train_data  <- ann_data[train_index, ]
+test_data   <- ann_data[-train_index, ]
+
+# Normalize numeric variables to [0,1]
+preproc      <- preProcess(train_data, method = "range")
+train_scaled <- predict(preproc, train_data)
+test_scaled  <- predict(preproc, test_data)
+```
+
+
+```{r ann_model_1, include=FALSE, warning=FALSE, results='hide', message=FALSE}
+set.seed(123)
+ann_model <- nnet(
+  obesity_level ~ .,  # predict obesity_level using all variables
+  data  = train_scaled,
+  size  = 10,    # number of neurons in the hidden layer
+  maxit = 1000,   # maximum number of training iterations
+  decay = 0.01,  # L2 regularization to prevent overfitting
+  trace = FALSE  # suppress training progress output
+)
+```
+
+
+```{r ann_summary_1, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+cat("Input variables :", ann_model$n[1], "\n")
+cat("Hidden neurons  :", ann_model$n[2], "\n")
+cat("Output classes  :", ann_model$n[3], "\n")
+cat("Converged       :", ifelse(ann_model$convergence == 0, "Yes", "No"), "\n")
+```
+
+
+```{r ann_predict_1, echo=FALSE, results='hide', warning=FALSE, message=FALSE}
+# Predictions on test set
+ann_pred <- predict(ann_model, newdata = test_scaled, type = "class")
+
+# Confusion matrix
+conf_matrix <- confusionMatrix(as.factor(ann_pred), test_scaled$obesity_level)
+conf_matrix
+```
+
+
+```{r ann_confusion_plot_1, echo=FALSE, warning=FALSE, eval=FALSE,results='hide',message=FALSE, fig.width=4, fig.height=3, fig.align="center", out.width="55%"}
+
+conf_df <- as.data.frame(conf_matrix$table)
+
+ggplot(conf_df, aes(x = Reference, y = Prediction, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = Freq), size = 2, fontface = "bold") +
+  scale_fill_gradient(low = "white", high = "darkgreen") +
+  labs(
+    title = "Confusion Matrix – ANN Model",
+    x = "Actual",
+    y = "Predicted",
+    fill = "Count"
+  ) +
+  theme_minimal(base_size = 5) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 35, hjust = 1, size = 7),
+    axis.text.y = element_text(size = 7)
+  )
+```
+
+
+```{r ann_predict_examples_1, echo=FALSE, results='hide',warning=FALSE, message=FALSE}
+set.seed(42)
+
+# Pick one real observation from each obesity category
+example_obs <- test_scaled %>%
+  group_by(obesity_level) %>%
+  slice_sample(n = 1) %>%
+  ungroup()
+
+# Predict
+example_preds <- predict(ann_model, newdata = example_obs, type = "class")
+
+# Show actual vs predicted
+result_table <- data.frame(
+  Actual    = as.character(example_obs$obesity_level),
+  Predicted = example_preds
+)
+
+result_table$Match <- ifelse(result_table$Actual == result_table$Predicted, "✓", "✗")
+
+knitr::kable(result_table, 
+             caption = "ANN Predictions: One Example per Obesity Category",
+             align = "lll")
+```
+
+
+```{r ann_train_accuracy_1,results='hide', echo=FALSE}
+train_pred <- predict(ann_model, newdata = train_scaled, type = "class")
+train_acc  <- mean(train_pred == train_scaled$obesity_level)
+cat("Train Accuracy:", round(train_acc, 4))
+cat("Test Accuracy :", round(conf_matrix$overall["Accuracy"], 4))
+```
+
+
+#### 9.2 Model Evaluation
+
+The initial model (decay = 0.01) reached a training accuracy of 1.00 and a test accuracy of 0.9643, which indicates overfitting. To address this, the decay parameter was increased to 0.1 while keeping the other settings the same (hidden layer size = 10, max iterations = 1000). After this change, the training accuracy decreased slightly to 0.9852, while the test accuracy remained unchanged at 0.9643. The smaller gap between training and test results (0.021) suggests improved generalization.
+
+During training, the network learns weights between neurons. Without any penalty, these weights can grow too large, causing the model to memorize the training data instead of learning general patterns. Increasing the decay adds a penalty for large weights, which keeps the model simpler and helps prevent overfitting.
+
+The following confusion matrix reflects the performance of the optimized model (decay = 0.1):
+
+
+```{r ann_model_2, include=FALSE,results='hide', warning=FALSE, message=FALSE}
+set.seed(123)
+ann_model <- nnet(
+  obesity_level ~ .,
+  data  = train_scaled,
+  size  = 10,    # number of neurons in the hidden layer
+  maxit = 1000,  # maximum number of training iterations
+  decay = 0.1,   # increased L2 regularization to reduce overfitting
+  trace = FALSE
+)
+```
+
+
+```{r ann_predict_2, echo=FALSE, warning=FALSE, results='hide', message=FALSE}
+ann_pred     <- predict(ann_model, newdata = test_scaled, type = "class")
+conf_matrix_2 <- confusionMatrix(as.factor(ann_pred), test_scaled$obesity_level)
+```
+
+
+```{r ann_train_accuracy_2, results='hide', echo=FALSE}
+train_pred <- predict(ann_model, newdata = train_scaled, type = "class")
+train_acc  <- mean(train_pred == train_scaled$obesity_level)
+cat("Train Accuracy:", round(train_acc, 4))
+cat("Test Accuracy :", round(conf_matrix_2$overall["Accuracy"], 4))
+```
+
+
+```{r ann_confusion_plot_2, echo=FALSE, warning=FALSE, message=FALSE, fig.width=5, fig.height=4, fig.align="center", out.width="55%"}
+conf_df <- as.data.frame(conf_matrix_2$table)
+
+ggplot(conf_df, aes(x = Reference, y = Prediction, fill = Freq)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = Freq), size = 2.5) +
+  scale_fill_gradient(low = "white", high = "purple4") +
+  labs(
+    title = "Confusion Matrix – ANN Model",
+    x = "Actual",
+    y = "Predicted",
+    fill = "Count"
+  ) +
+  theme_minimal(base_size = 7) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    axis.text.x = element_text(angle = 35, hjust = 1, size = 7),
+    axis.text.y = element_text(size = 7)
+  )
+```
+
+
+```{r ann_predict_examples_2, echo=FALSE, results='hide',warning=FALSE, message=FALSE}
+set.seed(42)
+
+example_obs  <- test_scaled %>%
+  group_by(obesity_level) %>%
+  slice_sample(n = 1) %>%
+  ungroup()
+
+example_preds <- predict(ann_model, newdata = example_obs, type = "class")
+
+result_table <- data.frame(
+  Actual    = as.character(example_obs$obesity_level),
+  Predicted = example_preds
+)
+result_table$Match <- ifelse(result_table$Actual == result_table$Predicted, "✓", "✗")
+
+knitr::kable(result_table,
+             caption = "ANN Predictions: One Example per Obesity Category",
+             align   = "lll")
+```
+
+
+
+## 10. Conclusion
+
+The comprehensive analysis of this dataset reveals that obesity and weight-related behaviors are influenced by a complex interplay of demographic, behavioral, and socio-economic factors.
+
+#### Hypothesis 1: Physical Activity and Calorie Monitoring
+The binomial regression model confirms a significant positive relationship between high-intensity lifestyle habits and nutritional mindfulness. Specifically, individuals who engage in physical activity four or more days per week are 3.3 times more likely to monitor their calorie intake compared to sedentary individuals. This suggests that consistent exercise serves as a behavioral catalyst for proactive weight management.
+
+#### Hypothesis 2: Age and Dietary Habits
+The Poisson regression analysis indicates that age has a subtle but statistically significant impact on daily eating patterns. For every year of age increase, there is a 1% decrease in the expected number of main meals consumed per day. This trend, combined with the observation that weight increases by 1.38 kg per year, suggests that metabolic changes and reduced meal frequency are key characteristics of the aging process within this population.
+
+#### Hypothesis 3: Socio-Economic Indicators and Body Weight
+The linear model analysis reveals that transportation choice is a significant predictor of an individual's weight.  Public transportation utilization is associated with an average weight increase of 15.2 kg compared to using a private automobile, while physical activity of 4+ days per week correlates with a 10.5 kg decrease. These findings suggest that environmental and routine factors, such as the flexibility of one’s commute, play a substantial role in physical body composition.
+
+## 11. Discussion
+
+In this project, we focused on applying different models to the same dataset to observe and compare their behavior. However, in practice, the workflow is usually the opposite: the choice of model and tools should be guided by the nature of the data and the problem. Additionally, the relatively small dataset size and the partially synthetic nature of the data may have affected the model performance, limiting its ability to generalize and learn robust patterns.
+
+Moreover, the ANN implementation in R (using the nnet package) is relatively limited in terms of flexibility. As shown in the table, key components such as the activation function, optimizer, and learning rate are fixed and cannot be tuned. This restricts the ability to fully optimize the model compared to more flexible implementations such as Python’s MLPClassifier.
+To better illustrate these limitations, the key differences between Python’s MLPClassifier and R’s nnet implementation are summarized below:
+
+| Hyperparameter | Description | Python (MLPClassifier) | R (nnet) | Our Value |
+|:---|:---|:---|:---|:---|
+| Hidden layer size | Number of neurons in the hidden layer; controls model complexity | `hidden_layer_sizes = (10,)` | `size = 10` | 10 |
+| Activation function | Transforms neuron output; enables non-linear learning | `activation = 'relu'` | Fixed: sigmoid | sigmoid |
+| Solver / Optimizer | Algorithm used to update weights during training | `solver = 'lbfgs'` | Fixed: BFGS | BFGS |
+| Regularization | L2 penalty to prevent overfitting; higher = simpler model | `alpha = 0.0001` | `decay = 0.1` | 0.1 |
+| Learning rate | Step size for weight updates; too large = diverge, too small = slow | `learning_rate_init = 0.001` | Fixed | — |
+| Max iterations | Maximum number of training steps before stopping | `max_iter = 200` | `maxit = 1000` | 1000 |
+| Early stopping | Stops training if validation score stops improving | `early_stopping = False` | Not available | — |
+| Random state | Ensures reproducibility across runs | `random_state = 1` | `set.seed(123)` | 123 |
+
+## 12. AI Disclaimer: Usage and Purpose
+Generative AI has supported our project in certain cases, specifically with the
+structuring of our model builds or troubleshooting errors occurring within the script.
+AI was used with caution, and interpretation of model performance and respective
+coefficients were performed first by our team through the provided lectures and 
+coursework before turning to AI for assistance. 
+<br>
+Althought AI can be helpful for the purpose of building the code, the interpretations of the models
+tends to require a thorough understanding of the data and what the ultimate goal of
+the model should be, which is usually not supported well enough for complete delegation
+to an AI assistant.
