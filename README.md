@@ -60,4 +60,4 @@ Obesity Estimation Dataset, UCI Machine Learning Repository [1]. Please note tha
 
 ## Generative AI usage
 
-AI was mainly used for debugging R syntax errors and deepening classroom knowledge. It was not used to produce invented data, results or interpretations, or to write content from scratch. Details are in the report appendix.
+AI was mainly used for debugging R syntax errors and deepening R knowledge. It was not used to produce invented data, results or interpretations, or to write content from scratch. Details are in the report appendix.
